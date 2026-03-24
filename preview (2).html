@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Shadow Survival Ultimate</title>
+<style>
+body { margin:0; overflow:hidden; background:black; touch-action:none; }
+canvas { display:block; }
+
+#ui {
+ position:absolute;
+ top:10px; left:10px;
+ color:white;
+ font-family:Arial;
+}
+
+#menu, #gameOverScreen {
+ position:absolute;
+ width:100%;
+ height:100%;
+ display:flex;
+ flex-direction:column;
+ justify-content:center;
+ align-items:center;
+ background:black;
+ color:white;
+ font-family:Arial;
+}
+
+button {
+ padding:10px 20px;
+ margin:10px;
+ font-size:18px;
+}
+
+/* JOYSTICKS */
+#moveJoy,#aimJoy{
+ position:absolute;
+ bottom:40px;
+ width:120px;height:120px;
+ background:rgba(255,255,255,0.1);
+ border-radius:50%;
+}
+#moveJoy{left:40px;}
+#aimJoy{right:40px;}
+
+#moveStick,#aimStick{
+ position:absolute;
+ width:50px;height:50px;
+ border-radius:50%;
+ left:35px;top:35px;
+}
+#moveStick{background:cyan;}
+#aimStick{background:orange;}
+</style>
+</head>
+<body>
+
+<div id="menu">
+<h1>Shadow Survival</h1>
+<button onclick="startGame()">Start Game</button>
+<button onclick="toggleSound()">Toggle Sound</button>
+</div>
+
+<div id="gameOverScreen" style="display:none;">
+<h1>Game Over</h1>
+<button onclick="restart()">Restart</button>
+</div>
+
+<div id="ui"></div>
+<canvas id="game"></canvas>
+
+<div id="moveJoy"><div id="moveStick"></div></div>
+<div id="aimJoy"><div id="aimStick"></div></div>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+canvas.width=innerWidth;
+canvas.height=innerHeight;
+
+let gameRunning=false;
+let soundOn=true;
+
+// SIMPLE SOUND SYSTEM
+function playSound(freq){
+ if(!soundOn) return;
+ let ctxAudio=new (window.AudioContext||window.webkitAudioContext)();
+ let osc=ctxAudio.createOscillator();
+ let gain=ctxAudio.createGain();
+ osc.connect(gain);
+ gain.connect(ctxAudio.destination);
+ osc.frequency.value=freq;
+ osc.start();
+ gain.gain.exponentialRampToValueAtTime(0.0001, ctxAudio.currentTime+0.2);
+}
+
+// START / RESTART
+function startGame(){
+ document.getElementById("menu").style.display="none";
+ gameRunning=true;
+}
+
+function restart(){
+ location.reload();
+}
+
+function toggleSound(){
+ soundOn=!soundOn;
+}
+
+// PLAYER
+let player={x:canvas.width/2,y:canvas.height/2,size:15,speed:4,hp:100};
+let score=0,gameOver=false,damageCooldown=0;
+
+// JOYSTICK (same fixed system)
+function createJoystick(base,stick){
+ let id=null,x=0,y=0;
+ base.addEventListener("touchstart",e=>{
+  if(id!==null)return;
+  id=e.changedTouches[0].identifier;
+ });
+ base.addEventListener("touchmove",e=>{
+  for(let t of e.changedTouches){
+   if(t.identifier===id){
+    let r=base.getBoundingClientRect();
+    let dx=t.clientX-r.left-60,dy=t.clientY-r.top-60;
+    let d=Math.hypot(dx,dy),m=40;
+    if(d>m){dx=dx/d*m;dy=dy/d*m;}
+    stick.style.left=(dx+60-25)+"px";
+    stick.style.top=(dy+60-25)+"px";
+    x=dx/m;y=dy/m;
+   }
+  }
+ });
+ base.addEventListener("touchend",e=>{
+  for(let t of e.changedTouches){
+   if(t.identifier===id){
+    id=null;x=0;y=0;
+    stick.style.left="35px";
+    stick.style.top="35px";
+   }
+  }
+ });
+ return()=>({x,y});
+}
+
+const getMove=createJoystick(moveJoy,moveStick);
+const getAim=createJoystick(aimJoy,aimStick);
+
+// BULLETS
+const bullets=[];
+function shoot(ax,ay){
+ if(Math.hypot(ax,ay)<0.2)return;
+ bullets.push({x:player.x,y:player.y,vx:ax*8,vy:ay*8});
+ playSound(600);
+}
+
+// ENEMIES
+const enemies=[];
+setInterval(()=>{
+ enemies.push({x:Math.random()*canvas.width,y:Math.random()*canvas.height,size:14,speed:1,hp:1});
+},1500);
+
+// LOOP
+function update(){
+ if(!gameRunning) return;
+ if(gameOver) return;
+
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+
+ let m=getMove(),a=getAim();
+
+ player.x+=m.x*player.speed;
+ player.y+=m.y*player.speed;
+
+ if(Math.random()<0.3) shoot(a.x,a.y);
+
+ // PLAYER
+ ctx.fillStyle="cyan";
+ ctx.beginPath();
+ ctx.arc(player.x,player.y,player.size,0,Math.PI*2);
+ ctx.fill();
+
+ // BULLETS
+ bullets.forEach((b,i)=>{
+  b.x+=b.vx;b.y+=b.vy;
+  ctx.beginPath();ctx.arc(b.x,b.y,4,0,Math.PI*2);ctx.fill();
+ });
+
+ // ENEMIES
+ enemies.forEach((e,ei)=>{
+  let dx=player.x-e.x,dy=player.y-e.y,d=Math.hypot(dx,dy);
+  e.x+=dx/d*e.speed;
+  e.y+=dy/d*e.speed;
+
+  ctx.fillStyle="red";
+  ctx.beginPath();ctx.arc(e.x,e.y,e.size,0,Math.PI*2);ctx.fill();
+
+  if(d<player.size+e.size && damageCooldown<=0){
+   player.hp-=0.3;
+   damageCooldown=20;
+   playSound(200);
+  }
+
+  bullets.forEach((b,bi)=>{
+   if(Math.hypot(e.x-b.x,e.y-b.y)<e.size){
+    bullets.splice(bi,1);
+    enemies.splice(ei,1);
+    score+=10;
+    playSound(800);
+   }
+  });
+ });
+
+ if(damageCooldown>0) damageCooldown--;
+
+ if(player.hp<=0){
+  gameOver=true;
+  document.getElementById("gameOverScreen").style.display="flex";
+ }
+
+ document.getElementById("ui").innerText=
+ "HP:"+Math.floor(player.hp)+" | Score:"+score;
+
+ requestAnimationFrame(update);
+}
+
+update();
+</script>
+
+</body>
+</html>
